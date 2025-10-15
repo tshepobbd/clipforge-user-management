@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ClipForge - User Management Example</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 20px;
+        background: #f5f5f5;
+      }
+      .container {
+        background: white;
+        padding: 30px;
+        border-radius: 10px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+      }
+      .user-info {
+        background: #e3f2fd;
+        padding: 15px;
+        border-radius: 5px;
+        margin: 20px 0;
+      }
+      button {
+        background: #1976d2;
+        color: white;
+        border: none;
+        padding: 12px 24px;
+        border-radius: 5px;
+        cursor: pointer;
+        margin: 5px;
+        font-size: 14px;
+      }
+      button:hover {
+        background: #1565c0;
+      }
+      button:disabled {
+        background: #ccc;
+        cursor: not-allowed;
+      }
+      .status {
+        margin: 10px 0;
+        padding: 10px;
+        border-radius: 5px;
+      }
+      .success {
+        background: #e8f5e8;
+        color: #2e7d32;
+      }
+      .error {
+        background: #ffebee;
+        color: #c62828;
+      }
+      .loading {
+        background: #fff3e0;
+        color: #ef6c00;
+      }
+      input,
+      textarea {
+        width: 100%;
+        padding: 10px;
+        margin: 5px 0;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        box-sizing: border-box;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>🔥 ClipForge User Management</h1>
+
+      <div id="login-section">
+        <h2>Sign In with Google</h2>
+        <button id="google-signin">Sign In with Google</button>
+        <div id="login-status" class="status hidden"></div>
+      </div>
+
+      <div id="user-section" class="hidden">
+        <h2>User Profile</h2>
+        <div id="user-info" class="user-info"></div>
+
+        <h3>Create Job</h3>
+        <input
+          type="url"
+          id="youtube-url"
+          placeholder="https://www.youtube.com/watch?v=..."
+        />
+        <button id="create-job">Create Job</button>
+
+        <h3>Profile Management</h3>
+        <p><em>Profile updates are handled by Firebase Auth directly</em></p>
+        <button id="update-profile" disabled>
+          Update Profile (Not Available)
+        </button>
+
+        <h3>Admin Actions</h3>
+        <button id="get-all-users">Get All Users (Admin)</button>
+        <button id="delete-account" style="background: #d32f2f">
+          Delete Account
+        </button>
+
+        <div id="action-status" class="status hidden"></div>
+      </div>
+
+      <div id="logout-section" class="hidden">
+        <button id="logout">Logout</button>
+      </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+      import {
+        getAuth,
+        signInWithPopup,
+        GoogleAuthProvider,
+        signOut,
+        onAuthStateChanged,
+      } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+      // Firebase configuration
+      const firebaseConfig = {
+        apiKey: "AIzaSyC0zqZZYyLHK_dOrsofJI-Rb_ooKfnxIb0",
+        authDomain: "clipforge-d3245.firebaseapp.com",
+        projectId: "clipforge-d3245",
+        storageBucket: "clipforge-d3245.firebasestorage.app",
+        messagingSenderId: "66328600272",
+        appId: "1:66328600272:web:3055d683b7fc1b18ca48d5",
+        measurementId: "G-P3643052S2",
+      };
+
+      // Initialize Firebase
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      const provider = new GoogleAuthProvider();
+
+      // Backend API base URL
+      const API_BASE = "http://localhost:3000"; //"https://clipforge.loca.lt"; //
+
+      // DOM elements
+      const loginSection = document.getElementById("login-section");
+      const userSection = document.getElementById("user-section");
+      const logoutSection = document.getElementById("logout-section");
+      const loginStatus = document.getElementById("login-status");
+      const actionStatus = document.getElementById("action-status");
+      const userInfo = document.getElementById("user-info");
+
+      let currentUser = null;
+      let idToken = null;
+
+      // Utility functions
+      function showStatus(element, message, type = "success") {
+        element.textContent = message;
+        element.className = `status ${type}`;
+        element.classList.remove("hidden");
+        setTimeout(() => element.classList.add("hidden"), 5000);
+      }
+
+      function showUserInfo(user) {
+        userInfo.innerHTML = `
+                 <h4>${user.displayName}</h4>
+                 <p><strong>Email:</strong> ${user.email}</p>
+                 <p><strong>UID:</strong> ${user.uid}</p>
+                 <p><strong>Provider:</strong> ${user.provider}</p>
+                 <p><strong>Photo:</strong> ${
+                   user.photoURL ? "Available" : "Not set"
+                 }</p>
+             `;
+      }
+
+      // Authentication functions
+      async function signInWithGoogle() {
+        try {
+          showStatus(loginStatus, "Signing in...", "loading");
+          const result = await signInWithPopup(auth, provider);
+          idToken = await result.user.getIdToken();
+          showStatus(loginStatus, "Signed in successfully!", "success");
+
+          // Send token to backend
+          await loginToBackend(idToken);
+        } catch (error) {
+          console.error("Sign in error:", error);
+          showStatus(loginStatus, `Sign in failed: ${error.message}`, "error");
+        }
+      }
+
+      async function loginToBackend(token) {
+        try {
+          const response = await fetch(`${API_BASE}/auth/login`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ idToken: token }),
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            currentUser = data.user;
+            showUserInfo(currentUser);
+            loginSection.classList.add("hidden");
+            userSection.classList.remove("hidden");
+            logoutSection.classList.remove("hidden");
+          } else {
+            throw new Error(data.error || "Backend login failed");
+          }
+        } catch (error) {
+          console.error("Backend login error:", error);
+          showStatus(
+            loginStatus,
+            `Backend login failed: ${error.message}`,
+            "error"
+          );
+        }
+      }
+
+      async function logout() {
+        try {
+          // Call backend logout endpoint first
+          if (idToken) {
+            try {
+              await fetch(`${API_BASE}/auth/logout`, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${idToken}`,
+                },
+              });
+            } catch (backendError) {
+              console.warn("Backend logout failed:", backendError);
+              // Continue with frontend logout even if backend fails
+            }
+          }
+
+          // Then sign out from Firebase
+          await signOut(auth);
+          currentUser = null;
+          idToken = null;
+          loginSection.classList.remove("hidden");
+          userSection.classList.add("hidden");
+          logoutSection.classList.add("hidden");
+          showStatus(loginStatus, "Logged out successfully", "success");
+        } catch (error) {
+          console.error("Logout error:", error);
+          showStatus(loginStatus, `Logout failed: ${error.message}`, "error");
+        }
+      }
+
+      // Job creation function
+      async function createJob() {
+        if (!idToken) return;
+
+        const youtubeUrl = document.getElementById("youtube-url").value.trim();
+        if (!youtubeUrl) {
+          showStatus(actionStatus, "Please enter a YouTube URL", "error");
+          return;
+        }
+
+        try {
+          showStatus(actionStatus, "Creating job...", "loading");
+
+          const response = await fetch(`${API_BASE}/jobs/create`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              youtubeUrl: youtubeUrl,
+            }),
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            showStatus(
+              actionStatus,
+              `Job created successfully! Job ID: ${data.jobID}`,
+              "success"
+            );
+            document.getElementById("youtube-url").value = ""; // Clear input
+            console.log("Job created:", data);
+          } else {
+            throw new Error(data.error || "Job creation failed");
+          }
+        } catch (error) {
+          console.error("Job creation error:", error);
+          showStatus(
+            actionStatus,
+            `Job creation failed: ${error.message}`,
+            "error"
+          );
+        }
+      }
+
+      // Profile management functions
+      async function updateProfile() {
+        showStatus(
+          actionStatus,
+          "Profile updates are handled by Firebase Auth directly",
+          "error"
+        );
+      }
+
+      async function getAllUsers() {
+        if (!idToken) return;
+
+        try {
+          showStatus(actionStatus, "Fetching users...", "loading");
+
+          const response = await fetch(`${API_BASE}/admin/users`, {
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+            },
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            console.log("All users:", data.users);
+            showStatus(
+              actionStatus,
+              `Found ${data.users.length} users (check console)`,
+              "success"
+            );
+          } else {
+            throw new Error(data.error || "Failed to fetch users");
+          }
+        } catch (error) {
+          console.error("Get users error:", error);
+          showStatus(actionStatus, `Failed: ${error.message}`, "error");
+        }
+      }
+
+      async function deleteAccount() {
+        if (!idToken) return;
+        if (
+          !confirm(
+            "Are you sure you want to delete your account? This action cannot be undone."
+          )
+        )
+          return;
+
+        try {
+          showStatus(actionStatus, "Deleting account...", "loading");
+
+          const response = await fetch(`${API_BASE}/user/account`, {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+            },
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            showStatus(actionStatus, "Account deleted successfully", "success");
+            setTimeout(() => logout(), 2000);
+          } else {
+            throw new Error(data.error || "Delete failed");
+          }
+        } catch (error) {
+          console.error("Delete error:", error);
+          showStatus(actionStatus, `Delete failed: ${error.message}`, "error");
+        }
+      }
+
+      // Event listeners
+      document
+        .getElementById("google-signin")
+        .addEventListener("click", signInWithGoogle);
+      document.getElementById("logout").addEventListener("click", logout);
+      document
+        .getElementById("create-job")
+        .addEventListener("click", createJob);
+      document
+        .getElementById("update-profile")
+        .addEventListener("click", updateProfile);
+      document
+        .getElementById("get-all-users")
+        .addEventListener("click", getAllUsers);
+      document
+        .getElementById("delete-account")
+        .addEventListener("click", deleteAccount);
+
+      // Auth state listener
+      onAuthStateChanged(auth, async (user) => {
+        if (user) {
+          idToken = await user.getIdToken();
+          await loginToBackend(idToken);
+        }
+      });
+
+      // No form population needed - Firebase handles user data
+    </script>
+  </body>
+</html>
